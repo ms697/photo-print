@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<title>写真印刷</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="写真印刷">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#222222">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<style>
+    body { font-family: sans-serif; margin:0; background:#333; color: #fff; }
+    .controls { padding:15px; background:#222; position:sticky; top:0; z-index:100; display:flex; gap:10px; justify-content:center; align-items:center; }
+    #screen { display: flex; flex-direction: column; align-items: center; padding-bottom: 40px; }
+
+    .page { 
+        width: 210mm; height: 297mm; background: white; margin: 20px auto; padding: 10mm; 
+        box-sizing: border-box; display: flex; flex-direction: column; color: #000;
+    }
+    @media screen and (max-width: 900px) {
+        .controls { flex-wrap: wrap; gap: 8px; }
+        .page { width: 94vw; height: calc(94vw * 1.414); padding: 4vw; margin: 12px auto; }
+        button, label { padding: 10px 14px; }
+    }
+
+    .page-header { width: 100%; border-bottom: 2px solid #000; margin-bottom: 5mm; }
+    .header-input { width: 100%; border: none; font-size: 14pt; font-weight: bold; outline: none; padding: 5px 0; }
+
+    .photo-grid { flex: 1; display: grid; gap: 5mm; width: 100%; min-height: 0; }
+    .photo-unit { display: flex; flex-direction: column; height: 100%; border: 1px solid #eee; overflow: hidden; }
+    
+    .name-input { width: 100%; border: none; border-bottom: 1px solid #ccc; font-size: 12pt; padding: 2px; outline: none; }
+    
+    .img-box { flex: 1; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+    .img-box img { max-width: 100%; max-height: 100%; object-fit: contain; }
+
+    button, label { padding:12px 20px; cursor:pointer; background:#007aff; color:white; border:none; border-radius:8px; font-weight:bold; }
+    .btn-save { background:#ff9500; }
+    input[type="file"] { display: none; }
+    select { padding: 10px; border-radius: 8px; font-size: 16px; }
+
+    /* 保存ビューア */
+    #viewer { display:none; position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(0,0,0,0.92); z-index:200; flex-direction:column; align-items:center; }
+    #viewer.active { display:flex; }
+    #viewer-header { width:100%; background:#222; padding:12px; box-sizing:border-box; display:flex; align-items:center; justify-content:space-between; }
+    #viewer-title { font-size:16px; }
+    #viewer-hint { font-size:13px; color:#ff9500; text-align:center; padding:10px; }
+    #viewer-img { max-width:95%; max-height:80vh; object-fit:contain; margin:10px auto; }
+    #viewer-nav { display:flex; gap:16px; padding:10px; }
+    .btn-close { background:#555; }
+    .btn-prev, .btn-next { background:#007aff; }
+    #page-indicator { font-size:14px; color:#ccc; padding:8px; }
+</style>
+</head>
+<body>
+
+<div class="controls">
+    <label for="files">写真を選択</label>
+    <input type="file" id="files" multiple accept="image/*">
+    <select id="layout">
+        <option value="4">4枚</option>
+        <option value="6" selected>6枚</option>
+        <option value="8">8枚</option>
+    </select>
+    <button onclick="render()">反映</button>
+    <button class="btn-save" onclick="startSave()">JPEG保存</button>
+</div>
+
+<div id="screen"></div>
+<canvas id="saveCanvas" style="display:none;"></canvas>
+
+<!-- 画像ビューア（長押し保存用） -->
+<div id="viewer">
+    <div id="viewer-header">
+        <button class="btn-close" onclick="closeViewer()">✕ 閉じる</button>
+        <span id="viewer-title">画像を長押しして保存</span>
+        <span id="page-indicator"></span>
+    </div>
+    <div id="viewer-hint">📥 画像を長押し →「写真に保存」または「画像を保存」</div>
+    <img id="viewer-img" src="" alt="保存用画像">
+    <div id="viewer-nav">
+        <button class="btn-prev" onclick="showPage(currentPage - 1)">◀ 前へ</button>
+        <button class="btn-next" onclick="showPage(currentPage + 1)">次へ ▶</button>
+    </div>
+</div>
+
+<script>
+let images = [];
+let savedDataURLs = [];
+let currentPage = 0;
+
+document.getElementById('files').onchange = e => {
+    images = Array.from(e.target.files);
+    render();
+};
+
+function render() {
+    const screen = document.getElementById('screen');
+    screen.innerHTML = '';
+    if (images.length === 0) return;
+    const n = parseInt(document.getElementById('layout').value);
+    
+    for(let i=0; i<images.length; i+=n) {
+        const page = document.createElement('div');
+        page.className = 'page';
+        page.innerHTML = `
+            <div class="page-header"><input type="text" class="header-input" value="${images[i].name.split('.')[0]}"></div>
+            <div class="photo-grid" style="grid-template-columns:repeat(2,1fr); grid-template-rows:repeat(${n/2},1fr);"></div>
+        `;
+        const grid = page.querySelector('.photo-grid');
+        images.slice(i, i+n).forEach(f => {
+            const unit = document.createElement('div');
+            unit.className = 'photo-unit';
+            const url = URL.createObjectURL(f);
+            unit.innerHTML = `
+                <input type="text" class="name-input" value="${f.name.split('.')[0]}">
+                <div class="img-box"><img src="${url}"></div>
+            `;
+            grid.appendChild(unit);
+        });
+        screen.appendChild(page);
+    }
+}
+
+async function startSave() {
+    const pages = document.querySelectorAll('.page');
+    if(pages.length === 0) return alert("写真を選んでください");
+
+    const canvas = document.getElementById('saveCanvas');
+    const ctx = canvas.getContext('2d');
+    canvas.width = 1240;
+    canvas.height = 1754;
+
+    savedDataURLs = [];
+
+    for (let i = 0; i < pages.length; i++) {
+        const page = pages[i];
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        
+        const title = page.querySelector('.header-input').value;
+        ctx.fillStyle = "#000000";
+        ctx.font = "bold 36px sans-serif";
+        ctx.fillText(title, 60, 100);
+        ctx.fillRect(60, 120, canvas.width - 120, 3);
+
+        const units = page.querySelectorAll('.photo-unit');
+        const n = parseInt(document.getElementById('layout').value);
+        const margin = 60;
+        const gap = 30;
+        const unitW = (canvas.width - (margin * 2) - gap) / 2;
+        const unitH = (canvas.height - 200 - margin) / (n / 2);
+
+        for(let j=0; j<units.length; j++) {
+            const col = j % 2;
+            const row = Math.floor(j / 2);
+            const x = margin + (col * (unitW + gap));
+            const y = 160 + (row * unitH);
+
+            const pName = units[j].querySelector('.name-input').value;
+            ctx.fillStyle = "#000000";
+            ctx.font = "24px sans-serif";
+            ctx.fillText(pName, x, y + 30);
+
+            const img = units[j].querySelector('img');
+            if (img && img.complete) {
+                const imgRatio = img.naturalWidth / img.naturalHeight;
+                const frameW = unitW;
+                const frameH = unitH - 50;
+                const frameRatio = frameW / frameH;
+                let dw, dh;
+                if (imgRatio > frameRatio) {
+                    dw = frameW; dh = frameW / imgRatio;
+                } else {
+                    dh = frameH; dw = frameH * imgRatio;
+                }
+                ctx.drawImage(img, x + (frameW - dw) / 2, y + 50 + (frameH - dh) / 2, dw, dh);
+            }
+        }
+
+        savedDataURLs.push(canvas.toDataURL("image/jpeg", 0.85));
+    }
+
+    // ビューアを開いて最初のページを表示
+    currentPage = 0;
+    showPage(0);
+    document.getElementById('viewer').classList.add('active');
+}
+
+function showPage(idx) {
+    if (idx < 0 || idx >= savedDataURLs.length) return;
+    currentPage = idx;
+    document.getElementById('viewer-img').src = savedDataURLs[idx];
+    document.getElementById('viewer-title').textContent = `${idx + 1}ページ目 — 長押しして保存`;
+    document.getElementById('page-indicator').textContent = `${idx + 1} / ${savedDataURLs.length}`;
+}
+
+function closeViewer() {
+    document.getElementById('viewer').classList.remove('active');
+}
+
+if ("serviceWorker" in navigator) {
+    window.addEventListener("load", () => {
+        navigator.serviceWorker.register("/sw.js").catch(() => {});
+    });
+}
+</script>
+</body>
+</html>
